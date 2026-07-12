@@ -84,6 +84,22 @@ A configuração retornada é usada para persistir os setores e as vagas da gara
 
 A carga inicial é idempotente, permitindo reiniciar a aplicação sem duplicar setores ou vagas já existentes.
 
+## Webhook de eventos
+
+O simulador envia eventos para:
+
+```http
+POST http://localhost:3003/webhook
+```
+
+Eventos suportados até o momento:
+
+- `ENTRY`
+- `PARKED`
+- `EXIT`
+
+O processamento atual registra a permanência do veículo, atualiza a vaga associada e finaliza a permanência na saída. As regras completas de precificação e faturamento serão evoluídas nos próximos PRs.
+
 ## Validação da carga inicial
 
 Após subir o banco, o simulador e a aplicação, os dados carregados podem ser conferidos no MySQL:
@@ -94,6 +110,32 @@ SELECT * FROM sectors;
 SELECT COUNT(*) FROM parking_spots;
 
 SELECT * FROM parking_spots LIMIT 10;
+```
+
+## Validação básica do webhook
+
+Exemplo de evento de entrada:
+
+```bash
+curl -X POST http://localhost:3003/webhook \
+  -H 'Content-Type: application/json' \
+  -d '{"license_plate":"ZUL0001","entry_time":"2025-01-01T12:00:00.000Z","event_type":"ENTRY"}'
+```
+
+Exemplo de evento estacionado:
+
+```bash
+curl -X POST http://localhost:3003/webhook \
+  -H 'Content-Type: application/json' \
+  -d '{"license_plate":"ZUL0001","lat":-23.561684,"lng":-46.655981,"event_type":"PARKED"}'
+```
+
+Exemplo de evento de saída:
+
+```bash
+curl -X POST http://localhost:3003/webhook \
+  -H 'Content-Type: application/json' \
+  -d '{"license_plate":"ZUL0001","exit_time":"2025-01-01T13:00:00.000Z","event_type":"EXIT"}'
 ```
 
 ## Estratégia de implementação
@@ -115,12 +157,15 @@ Implementado até o momento:
 - estrutura inicial do projeto;
 - modelo de persistência para setores, vagas e permanências;
 - integração inicial com o simulador;
-- carga inicial idempotente da configuração da garagem.
+- carga inicial idempotente da configuração da garagem;
+- endpoint de webhook para eventos `ENTRY`, `PARKED` e `EXIT`;
+- persistência básica da permanência do veículo;
+- atualização básica da ocupação de vagas e setores.
 
 Ainda pendente:
 
-- processamento dos eventos `ENTRY`, `PARKED` e `EXIT`;
-- controle de ocupação em tempo real;
-- cálculo de preço;
+- regra completa de lotação por setor;
+- cálculo de preço dinâmico;
+- cálculo do valor da permanência;
 - consulta de faturamento por setor e data;
 - testes das regras de negócio.
