@@ -11,6 +11,8 @@ interface ParkingSpotRepository : JpaRepository<ParkingSpotEntity, Long> {
 
     fun findBySectorCode(sectorCode: String): List<ParkingSpotEntity>
 
+    fun findFirstByOccupiedFalseOrderByIdAsc(): ParkingSpotEntity?
+
     fun findFirstBySectorCodeAndOccupiedFalseOrderByIdAsc(sectorCode: String): ParkingSpotEntity?
 
     fun findByLatitudeAndLongitude(latitude: BigDecimal, longitude: BigDecimal): ParkingSpotEntity?
