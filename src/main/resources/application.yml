@@ -1,0 +1,39 @@
+spring:
+  application:
+    name: estapar-backend-test
+
+  datasource:
+    url: ${DB_URL:jdbc:mysql://localhost:3306/estapar?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC}
+    username: ${DB_USERNAME:estapar}
+    password: ${DB_PASSWORD:estapar}
+
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate
+    properties:
+      hibernate:
+        format_sql: true
+        jdbc:
+          time_zone: UTC
+
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+
+server:
+  port: ${SERVER_PORT:3003}
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+simulator:
+  base-url: ${GARAGE_SIMULATOR_BASE_URL:http://localhost:3000}
+  bootstrap-enabled: ${GARAGE_SIMULATOR_BOOTSTRAP_ENABLED:true}
