@@ -8,7 +8,10 @@ import br.com.estapar.garage.domain.exception.ParkingLotFullException
 import br.com.estapar.garage.domain.exception.ParkingSpotNotFoundException
 import br.com.estapar.garage.domain.exception.ParkingSpotUnavailableException
 import br.com.estapar.garage.domain.exception.SectorNotFoundException
+import br.com.estapar.garage.domain.pricing.DynamicPricingPolicy
+import br.com.estapar.garage.domain.pricing.StayBillingService
 import br.com.estapar.garage.persistence.entity.ParkingSpotEntity
+import br.com.estapar.garage.persistence.entity.SectorEntity
 import br.com.estapar.garage.persistence.entity.VehicleStayEntity
 import br.com.estapar.garage.persistence.entity.VehicleStayStatus
 import br.com.estapar.garage.persistence.repository.ParkingSpotRepository
@@ -22,7 +25,9 @@ import org.springframework.transaction.annotation.Transactional
 class ParkingEventService(
     private val parkingSpotRepository: ParkingSpotRepository,
     private val sectorRepository: SectorRepository,
-    private val vehicleStayRepository: VehicleStayRepository
+    private val vehicleStayRepository: VehicleStayRepository,
+    private val dynamicPricingPolicy: DynamicPricingPolicy,
+    private val stayBillingService: StayBillingService
 ) {
     @Transactional
     fun handle(request: WebhookEventRequest) {
@@ -39,13 +44,14 @@ class ParkingEventService(
         }
 
         val entryTime = request.entryTime ?: throw MissingEventDataException("entry_time")
-        val parkingSpot = parkingSpotRepository.findFirstByOccupiedFalseOrderByIdAsc()
-            ?: throw ParkingLotFullException()
-        val sector = sectorRepository.findByIdOrNull(parkingSpot.sectorCode)
-            ?: throw SectorNotFoundException(parkingSpot.sectorCode)
+        val (parkingSpot, sector) = findAvailableSpot()
+        val hourlyPrice = dynamicPricingPolicy.calculateHourlyPrice(
+            sector.basePrice,
+            sector.currentOccupancy,
+            sector.maxCapacity
+        )
 
-        parkingSpot.occupied = true
-        sector.currentOccupancy += 1
+        occupySpot(parkingSpot, sector)
 
         vehicleStayRepository.save(
             VehicleStayEntity(
@@ -53,7 +59,7 @@ class ParkingEventService(
                 sectorCode = sector.code,
                 parkingSpotId = parkingSpot.id,
                 entryTime = entryTime,
-                hourlyPrice = sector.basePrice
+                hourlyPrice = hourlyPrice
             )
         )
     }
@@ -77,14 +83,20 @@ class ParkingEventService(
             ?: throw ParkingSpotNotFoundException()
 
         releaseSpot(reservedSpot)
-        occupySpot(actualSpot)
 
-        val sector = sectorRepository.findByIdOrNull(actualSpot.sectorCode)
+        val actualSector = sectorRepository.findByIdOrNull(actualSpot.sectorCode)
             ?: throw SectorNotFoundException(actualSpot.sectorCode)
+        val hourlyPrice = dynamicPricingPolicy.calculateHourlyPrice(
+            actualSector.basePrice,
+            actualSector.currentOccupancy,
+            actualSector.maxCapacity
+        )
+
+        occupySpot(actualSpot, actualSector)
 
         stay.parkingSpotId = actualSpot.id
         stay.sectorCode = actualSpot.sectorCode
-        stay.hourlyPrice = sector.basePrice
+        stay.hourlyPrice = hourlyPrice
     }
 
     private fun handleExit(request: WebhookEventRequest) {
@@ -96,8 +108,22 @@ class ParkingEventService(
         releaseSpot(parkingSpot)
 
         stay.exitTime = exitTime
+        stay.totalAmount = stayBillingService.calculateAmount(stay.entryTime, exitTime, stay.hourlyPrice)
         stay.status = VehicleStayStatus.FINISHED
     }
+
+    private fun findAvailableSpot(): Pair<ParkingSpotEntity, SectorEntity> =
+        parkingSpotRepository.findAllByOccupiedFalseOrderByIdAsc()
+            .firstNotNullOfOrNull { parkingSpot ->
+                val sector = sectorRepository.findByIdOrNull(parkingSpot.sectorCode)
+                    ?: throw SectorNotFoundException(parkingSpot.sectorCode)
+
+                if (sector.currentOccupancy < sector.maxCapacity) {
+                    parkingSpot to sector
+                } else {
+                    null
+                }
+            } ?: throw ParkingLotFullException()
 
     private fun findActiveStay(licensePlate: String): VehicleStayEntity =
         vehicleStayRepository.findFirstByLicensePlateAndStatusOrderByEntryTimeDesc(
@@ -105,9 +131,10 @@ class ParkingEventService(
             VehicleStayStatus.ACTIVE
         ) ?: throw ActiveStayNotFoundException(licensePlate)
 
-    private fun occupySpot(parkingSpot: ParkingSpotEntity) {
-        val sector = sectorRepository.findByIdOrNull(parkingSpot.sectorCode)
-            ?: throw SectorNotFoundException(parkingSpot.sectorCode)
+    private fun occupySpot(parkingSpot: ParkingSpotEntity, sector: SectorEntity) {
+        if (sector.currentOccupancy >= sector.maxCapacity) {
+            throw ParkingLotFullException()
+        }
 
         parkingSpot.occupied = true
         sector.currentOccupancy += 1

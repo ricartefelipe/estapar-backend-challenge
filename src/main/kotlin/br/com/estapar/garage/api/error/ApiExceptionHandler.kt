@@ -1,6 +1,7 @@
 package br.com.estapar.garage.api.error
 
 import br.com.estapar.garage.domain.exception.ActiveStayNotFoundException
+import br.com.estapar.garage.domain.exception.InvalidStayPeriodException
 import br.com.estapar.garage.domain.exception.MissingEventDataException
 import br.com.estapar.garage.domain.exception.ParkingLotFullException
 import br.com.estapar.garage.domain.exception.ParkingSpotNotFoundException
@@ -13,8 +14,11 @@ import org.springframework.web.bind.annotation.RestControllerAdvice
 
 @RestControllerAdvice
 class ApiExceptionHandler {
-    @ExceptionHandler(MissingEventDataException::class)
-    fun handleBadRequest(exception: MissingEventDataException): ResponseEntity<ApiErrorResponse> =
+    @ExceptionHandler(
+        MissingEventDataException::class,
+        InvalidStayPeriodException::class
+    )
+    fun handleBadRequest(exception: RuntimeException): ResponseEntity<ApiErrorResponse> =
         ResponseEntity.status(HttpStatus.BAD_REQUEST).body(ApiErrorResponse(exception.message.orEmpty()))
 
     @ExceptionHandler(

@@ -61,6 +61,12 @@ Health check:
 curl http://localhost:3003/actuator/health
 ```
 
+## Como executar os testes
+
+```bash
+./gradlew clean test
+```
+
 ## Configurações
 
 | Variável | Valor padrão | Descrição |
@@ -98,7 +104,23 @@ Eventos suportados até o momento:
 - `PARKED`
 - `EXIT`
 
-O processamento atual registra a permanência do veículo, atualiza a vaga associada e finaliza a permanência na saída. As regras completas de precificação e faturamento serão evoluídas nos próximos PRs.
+O processamento registra a permanência do veículo, atualiza a vaga associada, controla a ocupação e finaliza a permanência na saída.
+
+## Regras de ocupação e preço
+
+Na entrada do veículo, a aplicação reserva uma vaga disponível e calcula a tarifa horária com base na ocupação do setor naquele momento.
+
+Regras aplicadas:
+
+- ocupação menor que 25%: desconto de 10%;
+- ocupação até 50%: preço base;
+- ocupação até 75%: acréscimo de 10%;
+- ocupação acima de 75%: acréscimo de 25%;
+- setor com 100% de ocupação não aceita novas entradas;
+- permanências de até 30 minutos não são cobradas;
+- após 30 minutos, a cobrança é feita por hora cheia, com arredondamento para cima.
+
+O valor final é calculado no evento `EXIT` e armazenado na permanência do veículo.
 
 ## Validação da carga inicial
 
@@ -138,6 +160,14 @@ curl -X POST http://localhost:3003/webhook \
   -d '{"license_plate":"ZUL0001","exit_time":"2025-01-01T13:00:00.000Z","event_type":"EXIT"}'
 ```
 
+Após a saída, o valor calculado pode ser conferido no banco:
+
+```sql
+SELECT license_plate, sector_code, entry_time, exit_time, hourly_price, total_amount, status
+FROM vehicle_stays
+ORDER BY id DESC;
+```
+
 ## Estratégia de implementação
 
 A implementação será evoluída por PRs pequenos:
@@ -160,12 +190,14 @@ Implementado até o momento:
 - carga inicial idempotente da configuração da garagem;
 - endpoint de webhook para eventos `ENTRY`, `PARKED` e `EXIT`;
 - persistência básica da permanência do veículo;
-- atualização básica da ocupação de vagas e setores.
+- atualização da ocupação de vagas e setores;
+- bloqueio de entrada quando não há setor disponível;
+- cálculo de tarifa dinâmica por ocupação;
+- cálculo do valor da permanência no evento de saída;
+- testes unitários das regras de preço e permanência.
 
 Ainda pendente:
 
-- regra completa de lotação por setor;
-- cálculo de preço dinâmico;
-- cálculo do valor da permanência;
 - consulta de faturamento por setor e data;
-- testes das regras de negócio.
+- testes de integração;
+- acabamento final da documentação.
