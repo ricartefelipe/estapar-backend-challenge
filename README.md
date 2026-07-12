@@ -26,6 +26,27 @@ Implementar uma API para:
 docker compose up -d mysql
 ```
 
+## Como executar o simulador
+
+O simulador expõe a API na porta `3000` e envia eventos para o webhook da aplicação na porta `3003`.
+
+```bash
+docker rm -f garage-sim 2>/dev/null || true
+
+docker run -d \
+  --name garage-sim \
+  -p 3000:3000 \
+  --add-host=host.docker.internal:host-gateway \
+  -e EXTERNAL_API_URL=http://host.docker.internal:3003/webhook \
+  cfontes0estapar/garage-sim:1.0.0
+```
+
+Para validar se o simulador está respondendo:
+
+```bash
+curl http://localhost:3000/garage
+```
+
 ## Como executar a aplicação
 
 ```bash
@@ -45,10 +66,35 @@ curl http://localhost:3003/actuator/health
 | Variável | Valor padrão | Descrição |
 |---|---:|---|
 | `SERVER_PORT` | `3003` | Porta da aplicação |
-| `DB_URL` | `jdbc:mysql://localhost:3306/estapar?...` | URL JDBC do MySQL |
+| `DB_URL` | `jdbc:mysql://localhost:3306/estapar?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC` | URL JDBC do MySQL |
 | `DB_USERNAME` | `estapar` | Usuário do banco |
 | `DB_PASSWORD` | `estapar` | Senha do banco |
 | `GARAGE_SIMULATOR_BASE_URL` | `http://localhost:3000` | URL base do simulador |
+| `GARAGE_SIMULATOR_BOOTSTRAP_ENABLED` | `true` | Habilita a carga inicial da garagem no startup |
+
+## Fluxo de inicialização
+
+Ao iniciar, a aplicação consulta o simulador em:
+
+```http
+GET http://localhost:3000/garage
+```
+
+A configuração retornada é usada para persistir os setores e as vagas da garagem.
+
+A carga inicial é idempotente, permitindo reiniciar a aplicação sem duplicar setores ou vagas já existentes.
+
+## Validação da carga inicial
+
+Após subir o banco, o simulador e a aplicação, os dados carregados podem ser conferidos no MySQL:
+
+```sql
+SELECT * FROM sectors;
+
+SELECT COUNT(*) FROM parking_spots;
+
+SELECT * FROM parking_spots LIMIT 10;
+```
 
 ## Estratégia de implementação
 
@@ -61,3 +107,20 @@ A implementação será evoluída por PRs pequenos:
 5. Regras de negócio de ocupação e preço.
 6. API de receita.
 7. Testes e acabamento final.
+
+## Status atual
+
+Implementado até o momento:
+
+- estrutura inicial do projeto;
+- modelo de persistência para setores, vagas e permanências;
+- integração inicial com o simulador;
+- carga inicial idempotente da configuração da garagem.
+
+Ainda pendente:
+
+- processamento dos eventos `ENTRY`, `PARKED` e `EXIT`;
+- controle de ocupação em tempo real;
+- cálculo de preço;
+- consulta de faturamento por setor e data;
+- testes das regras de negócio.

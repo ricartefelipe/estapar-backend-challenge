@@ -36,3 +36,4 @@ management:
 
 simulator:
   base-url: ${GARAGE_SIMULATOR_BASE_URL:http://localhost:3000}
+  bootstrap-enabled: ${GARAGE_SIMULATOR_BOOTSTRAP_ENABLED:true}
