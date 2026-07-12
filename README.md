@@ -98,7 +98,7 @@ O simulador envia eventos para:
 POST http://localhost:3003/webhook
 ```
 
-Eventos suportados até o momento:
+Eventos suportados:
 
 - `ENTRY`
 - `PARKED`
@@ -121,6 +121,32 @@ Regras aplicadas:
 - após 30 minutos, a cobrança é feita por hora cheia, com arredondamento para cima.
 
 O valor final é calculado no evento `EXIT` e armazenado na permanência do veículo.
+
+## API de faturamento
+
+A receita pode ser consultada por setor e data:
+
+```http
+GET http://localhost:3003/revenue?date=2025-01-01&sector=A
+```
+
+Exemplo:
+
+```bash
+curl 'http://localhost:3003/revenue?date=2025-01-01&sector=A'
+```
+
+Resposta esperada:
+
+```json
+{
+  "amount": 40.50,
+  "currency": "BRL",
+  "timestamp": "2025-01-01T12:00:00Z"
+}
+```
+
+A consulta considera permanências finalizadas no setor informado, usando o horário de saída dentro do dia solicitado em UTC.
 
 ## Validação da carga inicial
 
@@ -168,6 +194,23 @@ FROM vehicle_stays
 ORDER BY id DESC;
 ```
 
+## Validação do faturamento
+
+Após registrar e finalizar permanências, consulte a receita por setor e data:
+
+```bash
+curl 'http://localhost:3003/revenue?date=2025-01-01&sector=A'
+```
+
+Também é possível conferir o total diretamente no banco:
+
+```sql
+SELECT sector_code, DATE(exit_time) AS revenue_date, SUM(total_amount) AS amount
+FROM vehicle_stays
+WHERE status = 'FINISHED'
+GROUP BY sector_code, DATE(exit_time);
+```
+
 ## Estratégia de implementação
 
 A implementação será evoluída por PRs pequenos:
@@ -189,15 +232,15 @@ Implementado até o momento:
 - integração inicial com o simulador;
 - carga inicial idempotente da configuração da garagem;
 - endpoint de webhook para eventos `ENTRY`, `PARKED` e `EXIT`;
-- persistência básica da permanência do veículo;
+- persistência da permanência do veículo;
 - atualização da ocupação de vagas e setores;
 - bloqueio de entrada quando não há setor disponível;
 - cálculo de tarifa dinâmica por ocupação;
 - cálculo do valor da permanência no evento de saída;
+- API de faturamento por setor e data;
 - testes unitários das regras de preço e permanência.
 
 Ainda pendente:
 
-- consulta de faturamento por setor e data;
 - testes de integração;
 - acabamento final da documentação.
