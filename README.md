@@ -20,15 +20,21 @@ Implementar uma API para:
 - Flyway
 - Gradle Kotlin DSL
 
-## Como executar o banco
+## Como executar a infraestrutura
+
+O `docker-compose.yml` possui os serviços de MySQL e simulador.
 
 ```bash
-docker compose up -d mysql
+docker compose up -d mysql garage-sim
 ```
 
-## Como executar o simulador
+Para validar se o simulador está respondendo:
 
-O simulador expõe a API na porta `3000` e envia eventos para o webhook da aplicação na porta `3003`.
+```bash
+curl http://localhost:3000/garage
+```
+
+Caso prefira executar o simulador manualmente:
 
 ```bash
 docker rm -f garage-sim 2>/dev/null || true
@@ -39,12 +45,6 @@ docker run -d \
   --add-host=host.docker.internal:host-gateway \
   -e EXTERNAL_API_URL=http://host.docker.internal:3003/webhook \
   cfontes0estapar/garage-sim:1.0.0
-```
-
-Para validar se o simulador está respondendo:
-
-```bash
-curl http://localhost:3000/garage
 ```
 
 ## Como executar a aplicação
@@ -150,7 +150,7 @@ A consulta considera permanências finalizadas no setor informado, usando o hor�
 
 ## Validação da carga inicial
 
-Após subir o banco, o simulador e a aplicação, os dados carregados podem ser conferidos no MySQL:
+Após subir a infraestrutura e a aplicação, os dados carregados podem ser conferidos no MySQL:
 
 ```sql
 SELECT * FROM sectors;
@@ -211,9 +211,17 @@ WHERE status = 'FINISHED'
 GROUP BY sector_code, DATE(exit_time);
 ```
 
+## Documentação técnica
+
+A visão geral das decisões técnicas está em:
+
+```text
+docs/architecture.md
+```
+
 ## Estratégia de implementação
 
-A implementação será evoluída por PRs pequenos:
+A implementação foi evoluída por PRs pequenos:
 
 1. Estrutura inicial do projeto.
 2. Modelo de domínio e persistência.
@@ -225,7 +233,7 @@ A implementação será evoluída por PRs pequenos:
 
 ## Status atual
 
-Implementado até o momento:
+Implementado:
 
 - estrutura inicial do projeto;
 - modelo de persistência para setores, vagas e permanências;
@@ -238,9 +246,6 @@ Implementado até o momento:
 - cálculo de tarifa dinâmica por ocupação;
 - cálculo do valor da permanência no evento de saída;
 - API de faturamento por setor e data;
-- testes unitários das regras de preço e permanência.
-
-Ainda pendente:
-
-- testes de integração;
-- acabamento final da documentação.
+- testes unitários das regras de preço e permanência;
+- testes de desserialização dos contratos externos do simulador;
+- documentação técnica complementar.
