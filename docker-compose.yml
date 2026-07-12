@@ -17,5 +17,15 @@ services:
       timeout: 5s
       retries: 10
 
+  garage-sim:
+    image: cfontes0estapar/garage-sim:1.0.0
+    container_name: garage-sim
+    ports:
+      - "3000:3000"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      EXTERNAL_API_URL: http://host.docker.internal:3003/webhook
+
 volumes:
   mysql-data:
