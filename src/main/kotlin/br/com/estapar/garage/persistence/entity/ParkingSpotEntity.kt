@@ -4,18 +4,22 @@ import jakarta.persistence.Column
 import jakarta.persistence.Entity
 import jakarta.persistence.Id
 import jakarta.persistence.Table
+import jakarta.persistence.UniqueConstraint
 import jakarta.persistence.Version
 import java.math.BigDecimal
 
 @Entity
-@Table(name = "parking_spots")
+@Table(
+    name = "parking_spots",
+    uniqueConstraints = [UniqueConstraint(name = "uk_parking_spots_coordinates", columnNames = ["latitude", "longitude"])]
+)
 open class ParkingSpotEntity(
     @Id
     @Column(name = "id", nullable = false)
     open var id: Long,
 
-    @Column(name = "sector_code", nullable = false, length = 20)
-    open var sectorCode: String,
+    @Column(name = "sector_id", nullable = false)
+    open var sectorId: Long,
 
     @Column(name = "latitude", nullable = false, precision = 10, scale = 7)
     open var latitude: BigDecimal,
