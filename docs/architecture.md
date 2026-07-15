@@ -2,68 +2,86 @@
 
 ## Visão geral
 
-A aplicação foi estruturada como um backend Spring Boot responsável por receber a configuração inicial da garagem, processar eventos enviados pelo simulador e disponibilizar uma API de consulta de faturamento.
+A aplicação é um backend Spring Boot responsável por carregar a configuração do simulador, processar eventos de estacionamento e consultar faturamento. A solução mantém o escopo de um monólito modular, mas separa API, domínio, persistência, bootstrap e integração externa.
 
-A solução separa responsabilidades em quatro áreas principais:
+## Modelo de domínio
 
-- API REST;
-- regras de domínio;
-- persistência;
-- integração com o simulador.
+- `Garage`: raiz operacional usada também como ponto de serialização das transações da garagem.
+- `Sector`: divisão lógica da garagem, com preço-base, capacidade, ocupação, horário de funcionamento e limite de permanência.
+- `ParkingSpot`: vaga física identificada pelo ID fornecido pelo simulador.
+- `Vehicle`: identidade persistente do veículo, normalizada pela placa.
+- `VehicleStay`: permanência do veículo, com setor, vaga, preço congelado na entrada, limite esperado de saída, valor final e estado.
+
+Chaves técnicas (`BIGINT`) são usadas para garagem, setor, veículo e permanência. O código do setor e a placa são chaves de negócio protegidas por restrições únicas, mas não são usados como chave primária.
 
 ## Fluxo principal
 
-1. A aplicação inicia e consulta `GET /garage` no simulador.
-2. Setores e vagas são persistidos de forma idempotente.
-3. O simulador envia eventos para `POST /webhook`.
-4. O evento `ENTRY` cria uma permanência ativa e reserva uma vaga disponível.
-5. O evento `PARKED` associa a permanência à vaga informada pelas coordenadas.
-6. O evento `EXIT` finaliza a permanência, libera a vaga e calcula o valor total.
-7. A API `GET /revenue` soma permanências finalizadas por setor e data.
+1. A aplicação consulta `GET /garage` no startup.
+2. Garagem, setores e vagas são persistidos de forma idempotente.
+3. A ocupação inicial é reconciliada a partir das vagas retornadas pelo simulador.
+4. `ENTRY` normaliza a placa, valida duplicidade, seleciona uma vaga em setor aberto, congela a tarifa e cria a permanência.
+5. `PARKED` confirma ou corrige a vaga física sem recalcular o preço definido na entrada.
+6. `EXIT` libera a vaga, calcula a cobrança, finaliza a permanência e registra eventual extrapolação do limite de duração.
+7. `GET /revenue` soma permanências finalizadas por setor e data em UTC.
 
-## Decisões técnicas
+## Concorrência e consistência
 
-### Persistência relacional
+O fluxo de eventos é transacional. Antes de alterar ocupação, a aplicação adquire um lock pessimista na linha da garagem. Essa escolha serializa operações concorrentes dentro da mesma garagem e impede que duas entradas consumam simultaneamente a última vaga.
 
-Foi usado MySQL porque o desafio solicita explicitamente esse banco. O modelo relacional é suficiente para representar setores, vagas e permanências, além de facilitar a consulta de faturamento por setor e data.
+Além disso:
 
-### Carga inicial idempotente
+- vagas consultadas para reserva usam lock pessimista;
+- entidades mutáveis possuem `@Version` para detecção de atualização concorrente;
+- falhas transitórias de lock são repetidas com limite e backoff;
+- existe restrição única no banco impedindo duas permanências ativas para o mesmo veículo;
+- `ENTRY`, `PARKED` na mesma vaga e repetição do mesmo `EXIT` são idempotentes.
 
-A carga da garagem pode ser executada mais de uma vez sem duplicar dados. Setores e vagas são atualizados quando já existem.
+O lock por garagem é deliberadamente conservador para o desafio. Em uma plataforma com diversas garagens e alto volume, ele ainda permite paralelismo entre garagens. Caso uma única garagem se torne um hotspot, a estratégia pode evoluir para locks por setor/vaga e alocação atômica.
 
-### Controle de ocupação
+## Precificação
 
-A ocupação é controlada em dois níveis:
+A tarifa é calculada uma única vez no `ENTRY`, com base na ocupação anterior à entrada:
 
-- vaga ocupada ou disponível;
-- ocupação atual do setor.
+- menor que 25%: `-10%`;
+- de 25% até 50%: preço-base;
+- acima de 50% até 75%: `+10%`;
+- acima de 75%: `+25%`.
 
-Esse modelo evita consultar todas as vagas do setor a cada entrada e permite bloquear novas entradas quando o setor atinge a capacidade máxima.
+O preço fica congelado na permanência, mesmo quando o evento `PARKED` corrige a vaga ou o setor físico.
 
-### Precificação
+## Cobrança
 
-A tarifa horária é calculada durante a entrada do veículo a partir da ocupação do setor naquele momento.
+- até 30 minutos: gratuito;
+- acima de 30 minutos: cobrança desde a primeira hora;
+- qualquer fração de hora é arredondada para cima, inclusive frações inferiores a um minuto.
 
-O valor final é calculado na saída, aplicando a gratuidade de 30 minutos e o arredondamento para cima das horas cobradas.
+O cálculo usa duração com precisão de segundos e nanossegundos para não considerar, por truncamento, `30m59s` como gratuito ou `60m59s` como uma única hora.
 
-### Faturamento
+## Horário de funcionamento e limite de permanência
 
-A API de faturamento soma o valor das permanências finalizadas usando o horário de saída dentro da data solicitada.
+Os campos `open_hour`, `close_hour` e `duration_limit_minutes` do simulador fazem parte do modelo.
 
-A consulta utiliza UTC para manter uma referência única de data e horário.
+- entradas só podem usar setores abertos no horário do evento;
+- intervalos que atravessam a meia-noite são suportados;
+- horários iguais representam funcionamento 24 horas;
+- a permanência guarda `expected_exit_time`;
+- ao sair, `duration_limit_exceeded` registra se o limite foi ultrapassado.
+
+O desafio não define bloqueio de saída nem sobretaxa por ultrapassar o limite. Por isso, a aplicação registra a violação sem inventar uma penalidade comercial.
 
 ## Tratamento de ambiguidades
 
-O evento `ENTRY` não informa setor ou vaga. Por isso, a aplicação reserva a primeira vaga disponível seguindo a ordenação por identificador.
+O evento `ENTRY` não informa setor ou vaga. A aplicação reserva a primeira vaga disponível, em ordem de ID, pertencente a um setor aberto e com capacidade.
 
-O evento `PARKED` informa as coordenadas da vaga ocupada. Quando a vaga informada é diferente da vaga reservada na entrada, a aplicação libera a vaga anterior e associa a permanência à vaga física informada pelo simulador.
+O evento `PARKED` informa as coordenadas reais. Se forem diferentes da reserva, a transação libera a vaga anterior e ocupa a informada. A tarifa continua sendo a definida no `ENTRY`, conforme a regra do desafio.
 
-## Observabilidade e operação
+## Estratégia de testes
 
-A aplicação expõe Actuator para health check em:
-
-```http
-GET /actuator/health
-```
-
-Erros de domínio são tratados de forma centralizada e retornam respostas padronizadas para a API.
+- testes unitários de limites da precificação;
+- testes unitários de cobrança com segundos e nanossegundos;
+- testes de horários normais e atravessando meia-noite;
+- testes do processamento de `ENTRY`, duplicidade, lotação, `PARKED`, `EXIT` e limite de duração;
+- testes do bootstrap e faturamento;
+- teste de integração ponta a ponta com MySQL via Testcontainers;
+- teste concorrente de duas entradas disputando a última vaga;
+- testes de integração dos erros HTTP de evento incompleto e lotação total.
