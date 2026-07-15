@@ -37,3 +37,9 @@ management:
 simulator:
   base-url: ${GARAGE_SIMULATOR_BASE_URL:http://localhost:3000}
   bootstrap-enabled: ${GARAGE_SIMULATOR_BOOTSTRAP_ENABLED:true}
+
+parking:
+  garage-code: ${PARKING_GARAGE_CODE:GARAGE-1}
+  concurrency:
+    max-attempts: ${PARKING_CONCURRENCY_MAX_ATTEMPTS:3}
+    backoff-millis: ${PARKING_CONCURRENCY_BACKOFF_MILLIS:25}
