@@ -1,32 +1,32 @@
 package br.com.estapar.garage.domain.pricing
 
 import br.com.estapar.garage.domain.exception.InvalidStayPeriodException
+import org.springframework.stereotype.Service
 import java.math.BigDecimal
 import java.math.RoundingMode
 import java.time.Duration
 import java.time.Instant
-import org.springframework.stereotype.Service
 
 @Service
 class StayBillingService {
     fun calculateAmount(entryTime: Instant, exitTime: Instant, hourlyPrice: BigDecimal): BigDecimal {
-        if (exitTime.isBefore(entryTime)) {
+        val duration = Duration.between(entryTime, exitTime)
+        if (duration.isNegative) {
             throw InvalidStayPeriodException()
         }
 
-        val totalMinutes = Duration.between(entryTime, exitTime).toMinutes()
-
-        if (totalMinutes <= FREE_MINUTES) {
+        if (duration <= FREE_DURATION) {
             return BigDecimal.ZERO.setScale(2, RoundingMode.HALF_UP)
         }
 
-        val billedHours = (totalMinutes + MINUTES_PER_HOUR - 1) / MINUTES_PER_HOUR
+        val roundedSeconds = duration.seconds + if (duration.nano > 0) 1 else 0
+        val billedHours = (roundedSeconds + SECONDS_PER_HOUR - 1) / SECONDS_PER_HOUR
 
         return hourlyPrice.multiply(BigDecimal.valueOf(billedHours)).setScale(2, RoundingMode.HALF_UP)
     }
 
     private companion object {
-        const val FREE_MINUTES = 30L
-        const val MINUTES_PER_HOUR = 60L
+        val FREE_DURATION: Duration = Duration.ofMinutes(30)
+        const val SECONDS_PER_HOUR = 3600L
     }
 }
