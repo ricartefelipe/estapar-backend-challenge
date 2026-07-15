@@ -13,5 +13,7 @@ data class GarageSpotResponse(
     val latitude: BigDecimal,
 
     @field:JsonAlias("lng")
-    val longitude: BigDecimal
+    val longitude: BigDecimal,
+
+    val occupied: Boolean = false
 )

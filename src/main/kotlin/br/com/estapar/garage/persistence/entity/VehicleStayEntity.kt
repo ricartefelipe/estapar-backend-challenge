@@ -20,17 +20,20 @@ open class VehicleStayEntity(
     @Column(name = "id", nullable = false)
     open var id: Long? = null,
 
-    @Column(name = "license_plate", nullable = false, length = 20)
-    open var licensePlate: String,
+    @Column(name = "vehicle_id", nullable = false)
+    open var vehicleId: Long,
 
-    @Column(name = "sector_code", nullable = false, length = 20)
-    open var sectorCode: String,
+    @Column(name = "sector_id", nullable = false)
+    open var sectorId: Long,
 
     @Column(name = "parking_spot_id", nullable = false)
     open var parkingSpotId: Long,
 
     @Column(name = "entry_time", nullable = false)
     open var entryTime: Instant,
+
+    @Column(name = "expected_exit_time", nullable = false)
+    open var expectedExitTime: Instant,
 
     @Column(name = "parked_time")
     open var parkedTime: Instant? = null,
@@ -43,6 +46,9 @@ open class VehicleStayEntity(
 
     @Column(name = "total_amount", precision = 10, scale = 2)
     open var totalAmount: BigDecimal? = null,
+
+    @Column(name = "duration_limit_exceeded", nullable = false)
+    open var durationLimitExceeded: Boolean = false,
 
     @Enumerated(EnumType.STRING)
     @Column(name = "status", nullable = false, length = 20)
