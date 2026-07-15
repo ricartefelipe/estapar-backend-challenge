@@ -1,168 +1,137 @@
 # Estapar Backend Developer Test
 
-Backend em Kotlin + Spring Boot para o desafio técnico de gerenciamento de estacionamento.
-
-## Objetivo
-
-Implementar uma API para:
-
-- carregar a configuração inicial da garagem a partir do simulador;
-- receber eventos de entrada, estacionamento e saída de veículos;
-- controlar ocupação de vagas;
-- calcular faturamento por setor e data.
+Backend em Kotlin + Spring Boot para gerenciamento de estacionamento, processamento de eventos e faturamento por setor.
 
 ## Stack
 
 - Java 21
-- Kotlin 2.1.x
-- Spring Boot
-- MySQL
+- Kotlin 2.1.21
+- Spring Boot 3.5
+- Spring Web, Validation e Data JPA
+- MySQL 8.4
 - Flyway
 - Gradle Kotlin DSL
+- JUnit 5, Mockito, MockMvc e Testcontainers
+- JaCoCo
 
-## Como executar a infraestrutura
+## Funcionalidades
 
-O `docker-compose.yml` possui os serviços de MySQL e simulador.
+- carga inicial da garagem, setores e vagas pelo simulador;
+- processamento dos eventos `ENTRY`, `PARKED` e `EXIT`;
+- ocupação e liberação transacional de vagas;
+- tarifa dinâmica congelada no momento da entrada;
+- gratuidade de 30 minutos e arredondamento da cobrança para cima;
+- horário de funcionamento por setor;
+- limite de permanência com registro de extrapolação;
+- faturamento por setor e data;
+- idempotência dos principais eventos;
+- proteção contra concorrência na disputa pela última vaga.
+
+## Como executar
+
+Suba o MySQL e o simulador:
 
 ```bash
 docker compose up -d mysql garage-sim
 ```
 
-Para validar se o simulador está respondendo:
+Valide o simulador:
 
 ```bash
 curl http://localhost:3000/garage
 ```
 
-Caso prefira executar o simulador manualmente:
-
-```bash
-docker rm -f garage-sim 2>/dev/null || true
-
-docker run -d \
-  --name garage-sim \
-  -p 3000:3000 \
-  --add-host=host.docker.internal:host-gateway \
-  -e EXTERNAL_API_URL=http://host.docker.internal:3003/webhook \
-  cfontes0estapar/garage-sim:1.0.0
-```
-
-## Como executar a aplicação
+Inicie a aplicação:
 
 ```bash
 ./gradlew bootRun
 ```
 
-A aplicação sobe por padrão na porta `3003`.
-
-Health check:
+A aplicação usa a porta `3003`.
 
 ```bash
 curl http://localhost:3003/actuator/health
 ```
 
-## Como executar os testes
-
-```bash
-./gradlew clean test
-```
-
 ## Configurações
 
-| Variável | Valor padrão | Descrição |
-|---|---:|---|
-| `SERVER_PORT` | `3003` | Porta da aplicação |
-| `DB_URL` | `jdbc:mysql://localhost:3306/estapar?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=UTC` | URL JDBC do MySQL |
-| `DB_USERNAME` | `estapar` | Usuário do banco |
-| `DB_PASSWORD` | `estapar` | Senha do banco |
-| `GARAGE_SIMULATOR_BASE_URL` | `http://localhost:3000` | URL base do simulador |
-| `GARAGE_SIMULATOR_BOOTSTRAP_ENABLED` | `true` | Habilita a carga inicial da garagem no startup |
+| Variável | Padrão | Finalidade |
+|---|---|---|
+| `SERVER_PORT` | `3003` | Porta HTTP |
+| `DB_URL` | `jdbc:mysql://localhost:3306/estapar...` | URL JDBC |
+| `DB_USERNAME` | `estapar` | Usuário MySQL |
+| `DB_PASSWORD` | `estapar` | Senha MySQL |
+| `GARAGE_SIMULATOR_BASE_URL` | `http://localhost:3000` | URL do simulador |
+| `GARAGE_SIMULATOR_BOOTSTRAP_ENABLED` | `true` | Carga no startup |
+| `PARKING_GARAGE_CODE` | `GARAGE-1` | Código lógico da garagem |
+| `PARKING_CONCURRENCY_MAX_ATTEMPTS` | `3` | Tentativas após falha transitória |
+| `PARKING_CONCURRENCY_BACKOFF_MILLIS` | `25` | Backoff inicial entre tentativas |
 
-## Fluxo de inicialização
+## Modelo
 
-Ao iniciar, a aplicação consulta o simulador em:
+A solução possui entidades explícitas para:
 
-```http
-GET http://localhost:3000/garage
-```
+- garagem;
+- setor;
+- vaga;
+- veículo;
+- permanência.
 
-A configuração retornada é usada para persistir os setores e as vagas da garagem.
+O setor usa chave técnica e mantém o código como chave de negócio única dentro da garagem. A placa também é única, mas pertence à entidade `Vehicle`.
 
-A carga inicial é idempotente, permitindo reiniciar a aplicação sem duplicar setores ou vagas já existentes.
+A permanência armazena:
 
-## Webhook de eventos
+- horário de entrada e saída;
+- setor e vaga;
+- tarifa congelada no `ENTRY`;
+- saída esperada segundo o limite do setor;
+- indicação de limite excedido;
+- valor final e status.
 
-O simulador envia eventos para:
+## Concorrência
+
+Antes de processar qualquer evento, a aplicação adquire lock pessimista na garagem. A reserva de vaga também usa consulta com lock. Assim, duas entradas simultâneas não conseguem consumir a mesma última vaga.
+
+A solução também utiliza:
+
+- `@Version` nas entidades mutáveis;
+- retry limitado para falhas transitórias de lock;
+- restrição única no banco para impedir duas permanências ativas do mesmo veículo;
+- idempotência para `ENTRY` duplicado, `PARKED` repetido na mesma vaga e repetição do mesmo `EXIT`.
+
+## Regras de preço
+
+A tarifa é calculada antes de incrementar a ocupação da entrada:
+
+- ocupação menor que 25%: desconto de 10%;
+- ocupação de 25% até 50%: preço-base;
+- ocupação acima de 50% até 75%: acréscimo de 10%;
+- ocupação acima de 75%: acréscimo de 25%.
+
+A tarifa não é recalculada no `PARKED`, mesmo se o simulador informar outra vaga ou setor.
+
+## Regra de cobrança
+
+- até 30 minutos: `R$ 0,00`;
+- acima de 30 minutos: cobrança desde a primeira hora;
+- frações de hora são arredondadas para cima;
+- segundos e nanossegundos são considerados, evitando truncamento de duração.
+
+## Horários e limite de permanência
+
+Os campos `open_hour`, `close_hour` e `duration_limit_minutes` retornados pelo simulador são persistidos.
+
+Uma entrada só reserva vaga em setor aberto. Horários iguais representam funcionamento 24 horas e intervalos atravessando a meia-noite são suportados.
+
+Como o enunciado não define penalidade para extrapolação, a saída continua permitida e a permanência registra `duration_limit_exceeded`.
+
+## Webhook
 
 ```http
 POST http://localhost:3003/webhook
 ```
 
-Eventos suportados:
-
-- `ENTRY`
-- `PARKED`
-- `EXIT`
-
-O processamento registra a permanência do veículo, atualiza a vaga associada, controla a ocupação e finaliza a permanência na saída.
-
-## Regras de ocupação e preço
-
-Na entrada do veículo, a aplicação reserva uma vaga disponível e calcula a tarifa horária com base na ocupação do setor naquele momento.
-
-Regras aplicadas:
-
-- ocupação menor que 25%: desconto de 10%;
-- ocupação até 50%: preço base;
-- ocupação até 75%: acréscimo de 10%;
-- ocupação acima de 75%: acréscimo de 25%;
-- setor com 100% de ocupação não aceita novas entradas;
-- permanências de até 30 minutos não são cobradas;
-- após 30 minutos, a cobrança é feita por hora cheia, com arredondamento para cima.
-
-O valor final é calculado no evento `EXIT` e armazenado na permanência do veículo.
-
-## API de faturamento
-
-A receita pode ser consultada por setor e data:
-
-```http
-GET http://localhost:3003/revenue?date=2025-01-01&sector=A
-```
-
-Exemplo:
-
-```bash
-curl 'http://localhost:3003/revenue?date=2025-01-01&sector=A'
-```
-
-Resposta esperada:
-
-```json
-{
-  "amount": 40.50,
-  "currency": "BRL",
-  "timestamp": "2025-01-01T12:00:00Z"
-}
-```
-
-A consulta considera permanências finalizadas no setor informado, usando o horário de saída dentro do dia solicitado em UTC.
-
-## Validação da carga inicial
-
-Após subir a infraestrutura e a aplicação, os dados carregados podem ser conferidos no MySQL:
-
-```sql
-SELECT * FROM sectors;
-
-SELECT COUNT(*) FROM parking_spots;
-
-SELECT * FROM parking_spots LIMIT 10;
-```
-
-## Validação básica do webhook
-
-Exemplo de evento de entrada:
+Entrada:
 
 ```bash
 curl -X POST http://localhost:3003/webhook \
@@ -170,7 +139,7 @@ curl -X POST http://localhost:3003/webhook \
   -d '{"license_plate":"ZUL0001","entry_time":"2025-01-01T12:00:00.000Z","event_type":"ENTRY"}'
 ```
 
-Exemplo de evento estacionado:
+Vaga efetiva:
 
 ```bash
 curl -X POST http://localhost:3003/webhook \
@@ -178,74 +147,61 @@ curl -X POST http://localhost:3003/webhook \
   -d '{"license_plate":"ZUL0001","lat":-23.561684,"lng":-46.655981,"event_type":"PARKED"}'
 ```
 
-Exemplo de evento de saída:
+Saída:
 
 ```bash
 curl -X POST http://localhost:3003/webhook \
   -H 'Content-Type: application/json' \
-  -d '{"license_plate":"ZUL0001","exit_time":"2025-01-01T13:00:00.000Z","event_type":"EXIT"}'
+  -d '{"license_plate":"ZUL0001","exit_time":"2025-01-01T13:00:01.000Z","event_type":"EXIT"}'
 ```
 
-Após a saída, o valor calculado pode ser conferido no banco:
+## Faturamento
 
-```sql
-SELECT license_plate, sector_code, entry_time, exit_time, hourly_price, total_amount, status
-FROM vehicle_stays
-ORDER BY id DESC;
-```
-
-## Validação do faturamento
-
-Após registrar e finalizar permanências, consulte a receita por setor e data:
+A API aceita parâmetros de query e mantém compatibilidade com o corpo apresentado no enunciado.
 
 ```bash
 curl 'http://localhost:3003/revenue?date=2025-01-01&sector=A'
 ```
 
-Também é possível conferir o total diretamente no banco:
+Resposta:
 
-```sql
-SELECT sector_code, DATE(exit_time) AS revenue_date, SUM(total_amount) AS amount
-FROM vehicle_stays
-WHERE status = 'FINISHED'
-GROUP BY sector_code, DATE(exit_time);
+```json
+{
+  "amount": 18.00,
+  "currency": "BRL",
+  "timestamp": "2025-01-01T13:00:02Z"
+}
 ```
 
-## Documentação técnica
+A data é interpretada em UTC.
 
-A visão geral das decisões técnicas está em:
+## Testes
+
+```bash
+./gradlew clean test jacocoTestReport
+```
+
+A suíte cobre:
+
+- limites da precificação;
+- cobrança nos limites de segundos e horas;
+- funcionamento normal e atravessando meia-noite;
+- `ENTRY`, duplicidade, lotação, `PARKED` e `EXIT`;
+- bootstrap dos campos do simulador;
+- faturamento;
+- fluxo ponta a ponta com MySQL;
+- duas entradas concorrentes disputando a última vaga;
+- respostas HTTP para evento incompleto e lotação total.
+
+Os testes de integração usam Testcontainers e exigem Docker disponível. O relatório HTML do JaCoCo é gerado em:
 
 ```text
-docs/architecture.md
+build/reports/jacoco/test/html/index.html
 ```
 
-## Estratégia de implementação
+## Documentação
 
-A implementação foi evoluída por PRs pequenos:
-
-1. Estrutura inicial do projeto.
-2. Modelo de domínio e persistência.
-3. Integração com o simulador.
-4. Webhook de eventos.
-5. Regras de negócio de ocupação e preço.
-6. API de receita.
-7. Testes e acabamento final.
-
-## Status atual
-
-Implementado:
-
-- estrutura inicial do projeto;
-- modelo de persistência para setores, vagas e permanências;
-- integração inicial com o simulador;
-- carga inicial idempotente da configuração da garagem;
-- endpoint de webhook para eventos `ENTRY`, `PARKED` e `EXIT`;
-- persistência da permanência do veículo;
-- atualização da ocupação de vagas e setores;
-- bloqueio de entrada quando não há setor disponível;
-- cálculo de tarifa dinâmica por ocupação;
-- cálculo do valor da permanência no evento de saída;
-- API de faturamento por setor e data;
-- testes unitários das regras de preço e permanência;
-- testes de desserialização dos contratos externos do simulador;
-- documentação técnica complementar.
+- [Arquitetura](docs/architecture.md)
+- [Matriz de requisitos](docs/requirements-matrix.md)
+- [Auditoria da versão original](docs/technical-audit.md)
+- [Registro de validação](docs/validation.md)
